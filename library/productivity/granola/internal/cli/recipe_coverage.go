@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -17,7 +18,11 @@ func newRecipeCoverageCmd(flags *rootFlags) *cobra.Command {
 		Use:   "coverage [recipe-slug]",
 		Short: "List meetings in the window that do NOT have a named panel applied",
 		Long: `For each meeting in the window, calls /v1/get-document-panels and
-emits ndjson for meetings where the slug is missing.`,
+emits ndjson for meetings where the slug is missing.
+
+A meeting whose panels cannot be read is emitted with an "error" field instead
+of "missing_recipe", and the command exits non-zero. Without a usable session
+the command stops at the first meeting.`,
 		Annotations: map[string]string{
 			"mcp:read-only": "true",
 		},
@@ -42,13 +47,31 @@ emits ndjson for meetings where the slug is missing.`,
 			}
 			defer c.Close()
 			ids := selectDocsInWindow(c, from, to, limit)
-			ic, ierr := granola.NewInternalClient()
+			ic, err := granola.NewInternalClient()
+			if err != nil {
+				return err
+			}
 			w := cmd.OutOrStdout()
+			failed := 0
+			var firstErr error
 			for _, id := range ids {
 				d := c.DocumentByID(id)
-				var panels map[string]string
-				if ierr == nil {
-					panels, _ = ic.GetDocumentPanels(id)
+				panels, err := ic.GetDocumentPanels(id)
+				if errors.Is(err, granola.ErrNoSession) {
+					return authErr(err)
+				}
+				if err != nil {
+					failed++
+					if firstErr == nil {
+						firstErr = err
+					}
+					_ = emitNDJSONLine(w, map[string]any{
+						"id":         id,
+						"title":      d.Title,
+						"started_at": d.CreatedAt,
+						"error":      err.Error(),
+					})
+					continue
 				}
 				if _, has := panels[slug]; has {
 					continue
@@ -59,6 +82,9 @@ emits ndjson for meetings where the slug is missing.`,
 					"started_at":     d.CreatedAt,
 					"missing_recipe": slug,
 				})
+			}
+			if failed > 0 {
+				return apiErr(fmt.Errorf("panel lookup failed for %d of %d meetings: %w", failed, len(ids), firstErr))
 			}
 			return nil
 		},

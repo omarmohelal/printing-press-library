@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,25 @@ import (
 
 	"github.com/mvanhorn/printing-press-library/library/productivity/granola/internal/cliutil"
 )
+
+// ErrNoSession matches a request that failed because there is no usable
+// session, so every later request would fail the same way.
+var ErrNoSession = errors.New("granola: no usable session")
+
+// sessionError makes err match ErrNoSession without changing its message.
+type sessionError struct{ err error }
+
+func (e sessionError) Error() string {
+	return e.err.Error()
+}
+
+func (e sessionError) Unwrap() error {
+	return e.err
+}
+
+func (e sessionError) Is(target error) bool {
+	return target == ErrNoSession
+}
 
 // InternalBaseURL is Granola's primary internal API root. Current Granola
 // desktop builds (7.867.0) also route specialized internal endpoints to
@@ -113,7 +133,7 @@ func (c *InternalClient) postAttemptContext(ctx context.Context, baseURL, path s
 	}
 	access, _, err := LoadAccessToken()
 	if err != nil {
-		return nil, err
+		return nil, sessionError{err}
 	}
 
 	payload, err := json.Marshal(body)
@@ -189,11 +209,11 @@ func (c *InternalClient) postAttemptContext(ctx context.Context, baseURL, path s
 			refresh, rerr := LoadRefreshToken()
 			if rerr != nil {
 				c.refreshMu.Unlock()
-				return nil, fmt.Errorf("granola %s: 401 and no refresh token available: %w", path, rerr)
+				return nil, sessionError{fmt.Errorf("granola %s: 401 and no refresh token available: %w", path, rerr)}
 			}
 			if _, err := RefreshAccessTokenContext(ctx, refresh); err != nil {
 				c.refreshMu.Unlock()
-				return nil, fmt.Errorf("granola %s: refresh failed: %w", path, err)
+				return nil, sessionError{fmt.Errorf("granola %s: refresh failed: %w", path, err)}
 			}
 		}
 		c.refreshMu.Unlock()
@@ -201,7 +221,11 @@ func (c *InternalClient) postAttemptContext(ctx context.Context, baseURL, path s
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("granola %s: status %d: %s", path, resp.StatusCode, truncate(string(respBody), 500))
+		serr := fmt.Errorf("granola %s: status %d: %s", path, resp.StatusCode, truncate(string(respBody), 500))
+		if resp.StatusCode == http.StatusUnauthorized {
+			return nil, sessionError{serr}
+		}
+		return nil, serr
 	}
 	return respBody, nil
 }
@@ -416,7 +440,7 @@ func (c *InternalClient) GetDocumentPanels(documentID string) (map[string]string
 	}
 	out := map[string]string{}
 	var arr []panelObj
-	if err := json.Unmarshal(raw, &arr); err == nil && len(arr) > 0 {
+	if err := json.Unmarshal(raw, &arr); err == nil {
 		for _, p := range arr {
 			key := firstNonEmpty(p.Slug, p.TemplateSlug, p.ID, p.TemplateID, p.Title)
 			val := firstNonEmpty(p.MarkdownOutput, p.Output)

@@ -166,14 +166,18 @@ func newAttendeeBriefCmd(flags *rootFlags) *cobra.Command {
 					_ = emitNDJSONLine(w, map[string]any{"id": id, "title": titles[id], "started_at": starteds[id], "error": err.Error()})
 					continue
 				}
-				_ = emitNDJSONLine(w, map[string]any{
+				rec := map[string]any{
 					"id":                  id,
 					"title":               titles[id],
 					"started_at":          starteds[id],
 					"notes_human":         a.NotesHuman,
 					"panel_summary":       a.PanelSummary,
-					"panel_template_used": panel,
-				})
+					"panel_template_used": a.PanelTemplateUsed,
+				}
+				if a.PanelError != "" {
+					rec["panel_error"] = a.PanelError
+				}
+				_ = emitNDJSONLine(w, rec)
 			}
 			return nil
 		},

@@ -108,6 +108,9 @@ func newFolderStreamCmd(flags *rootFlags) *cobra.Command {
 				} else {
 					rec["panel"] = a.PanelSummary
 				}
+				if a.PanelError != "" {
+					rec["panel_error"] = a.PanelError
+				}
 				_ = emitNDJSONLine(w, rec)
 			}
 			return nil

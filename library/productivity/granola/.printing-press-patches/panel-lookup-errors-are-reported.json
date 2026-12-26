@@ -1,0 +1,17 @@
+{
+  "schema_version": 2,
+  "id": "panel-lookup-errors-are-reported",
+  "applied_at": "2026-12-26",
+  "base_run_id": "20260511-211333",
+  "base_printing_press_version": "4.4.0",
+  "summary": "A failed live panel request is no longer read as a meeting without panels. recipe coverage emits an error record for that meeting and exits non-zero, and stops with the auth exit code when there is no usable session. Commands built on buildArtifacts warn on stderr, attendee brief and folder stream add panel_error, and attendee brief reports panel_template_used only when that live panel was read.",
+  "reason": "The error from GetDocumentPanels was discarded, so an expired session listed every meeting in the window as missing the panel with exit code 0, and attendee brief labelled the stored summary with the requested slug.",
+  "files": [
+    "internal/cli/attendee.go",
+    "internal/cli/export.go",
+    "internal/cli/folder_stream.go",
+    "internal/cli/panel_lookup_test.go",
+    "internal/cli/recipe_coverage.go",
+    "internal/granola/internalapi.go"
+  ]
+}

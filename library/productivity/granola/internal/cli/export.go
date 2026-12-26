@@ -23,6 +23,11 @@ type meetingArtifacts struct {
 	PanelSummary string
 	PanelMap     map[string]string
 	Transcript   []granola.TranscriptSegment
+	// PanelTemplateUsed is the requested panel slug, set only when that live
+	// panel supplied PanelSummary.
+	PanelTemplateUsed string
+	// PanelError says why the live panel was unavailable.
+	PanelError string
 }
 
 // buildArtifacts gathers human notes + AI panels + transcript for one
@@ -64,22 +69,33 @@ func buildArtifacts(ctx context.Context, id string, allowLive bool, panelTemplat
 		a.PanelSummary = strings.TrimSpace(d.SummaryPlain)
 	}
 	if allowLive {
+		var panels map[string]string
 		ic, err := granola.NewInternalClient()
 		if err == nil {
-			panels, perr := ic.GetDocumentPanels(id)
-			if perr == nil {
-				a.PanelMap = panels
-				var liveSummary string
-				if panelTemplate != "" {
-					liveSummary = panels[panelTemplate]
-				} else {
-					liveSummary = bestPanel(panels)
-				}
-				if strings.TrimSpace(liveSummary) != "" {
-					a.PanelSummary = liveSummary
-				}
+			panels, err = ic.GetDocumentPanels(id)
+		}
+		if err != nil {
+			a.PanelError = "live panel lookup failed: " + err.Error()
+		} else {
+			a.PanelMap = panels
+			var liveSummary string
+			if panelTemplate != "" {
+				liveSummary = panels[panelTemplate]
+			} else {
+				liveSummary = bestPanel(panels)
+			}
+			if strings.TrimSpace(liveSummary) != "" {
+				a.PanelSummary = liveSummary
+				a.PanelTemplateUsed = panelTemplate
+			} else if panelTemplate != "" {
+				a.PanelError = fmt.Sprintf("this meeting has no live panel %q", panelTemplate)
 			}
 		}
+	} else if panelTemplate != "" {
+		a.PanelError = fmt.Sprintf("panel %q was not read because live lookups are off", panelTemplate)
+	}
+	if a.PanelError != "" {
+		stderr("warning: meeting %s: %s", id, a.PanelError)
 	}
 
 	// Stream 3: transcript.
